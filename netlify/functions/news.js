@@ -9,7 +9,12 @@ const FEEDS = {
   'Sports': 'https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-IN&gl=IN&ceid=IN:en',
   'Entertainment': 'https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-IN&gl=IN&ceid=IN:en'
 };
-function decode(s='') { return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim(); }
+function decode(s='') { return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'\"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim(); }
+function imageUrl(block) {
+  const patterns = [/<media:content[^>]+url=[\"']([^\"']+)[\"']/i, /<media:thumbnail[^>]+url=[\"']([^\"']+)[\"']/i, /<enclosure[^>]+url=[\"']([^\"']+)[\"']/i, /<img[^>]+src=[\"']([^\"']+)[\"']/i];
+  for (const re of patterns) { const m = block.match(re); if (m && /^https:\/\//i.test(m[1])) return m[1].replace(/&amp;/g, '&'); }
+  return '';
+}
 function tag(block, name) { const m=block.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${name}>`,'i')); return m ? decode(m[1]) : ''; }
 exports.handler = async (event) => {
   const category = (event.queryStringParameters || {}).category || 'For You';
@@ -20,10 +25,10 @@ exports.handler = async (event) => {
     const xml = await response.text();
     const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].map(m => {
       const b=m[1]; const title=tag(b,'title'); const description=tag(b,'description');
-      const link=tag(b,'link'); const pubDate=tag(b,'pubDate');
+      const link=tag(b,'link'); const pubDate=tag(b,'pubDate'); const image=imageUrl(b);
       const source=tag(b,'source') || (title.includes(' - ') ? title.split(' - ').pop() : 'News source');
       const cleanTitle=title.includes(' - ') ? title.slice(0,title.lastIndexOf(' - ')) : title;
-      return { title: cleanTitle, description, link, pubDate, source, category };
+      return { title: cleanTitle, description, link, pubDate, source, category, image };
     }).filter(x=>x.title && x.link);
     const seen=new Set();
     const unique=items.filter(x=>{const k=x.title.toLowerCase();if(seen.has(k))return false;seen.add(k);return true;}).slice(0,35);
