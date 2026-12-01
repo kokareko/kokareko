@@ -1,4 +1,3 @@
-// Kokareko news API: publisher-first photographs, with arc fallback handled by the app.
 const BASE = 'https://news.google.com/rss';
 const REGION = '?hl=en-IN&gl=IN&ceid=IN:en';
 
@@ -23,7 +22,7 @@ const SEARCHES = {
 
 function feedFor(category) {
   if (category === 'For You') return `${BASE}${REGION}`;
-  const q = SEARCHES[category] || category;
+  const q = `${SEARCHES[category] || category} when:7d`;
   return `${BASE}/search?q=${encodeURIComponent(q)}${REGION}`;
 }
 
@@ -40,7 +39,6 @@ function decode(s='') {
   });
   return out.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
 }
-
 function attrs(tag='') {
   const out={};
   const re=/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
@@ -51,74 +49,108 @@ function attrs(tag='') {
 function validUrl(value, base) {
   try {
     const u=new URL(String(value||'').trim(),base);
-    if(!['http:','https:'].includes(u.protocol)) return '';
-    return u.href;
+    return ['http:','https:'].includes(u.protocol)?u.href:'';
   } catch(_) { return ''; }
 }
 function genericOrGoogleImage(value) {
   try {
     const u=new URL(value), h=u.hostname.toLowerCase(), p=(u.pathname+' '+u.search).toLowerCase();
-    // Google News' generic illustrated cards and logos are not publisher photographs.
     if(h==='news.google.com'||h.endsWith('.google.com')||h==='google.com'||
        h.endsWith('.googleusercontent.com')||h==='googleusercontent.com'||
        h.endsWith('.gstatic.com')||h==='gstatic.com'||h.endsWith('.googleapis.com')) return true;
-    if(/logo|favicon|avatar|placeholder|no[-_]?image|default[-_]?image|generic[-_]?image|sprite|icon/i.test(p)) return true;
-    return false;
+    return /logo|favicon|avatar|placeholder|no[-_]?image|default[-_]?image|generic[-_]?image|sprite|icon/i.test(p);
   } catch(_) { return true; }
 }
 function extractRssImage(block='') {
-  // Accept image enclosures only when they are hosted by the publisher/CDN, not Google News.
   const tagRe=/<(?:media:content|media:thumbnail|enclosure)\b[^>]*>/gi;
   let m;
   while((m=tagRe.exec(block))){
-    const a=attrs(m[0]);
-    const url=validUrl(a.url||a.href);
+    const a=attrs(m[0]), url=validUrl(a.url||a.href);
     if(url&&!genericOrGoogleImage(url)&&(!a.type||a.type.startsWith('image/'))) return url;
   }
   const imgRe=/<img\b[^>]*>/gi;
   while((m=imgRe.exec(block))){
-    const a=attrs(m[0]);
-    const url=validUrl(a.src||a['data-src']||a['data-original']||a['data-lazy-src']);
+    const a=attrs(m[0]), url=validUrl(a.src||a['data-src']||a['data-original']||a['data-lazy-src']);
     if(url&&!genericOrGoogleImage(url)) return url;
   }
   return '';
 }
-function getTag(block,name) {
+function getTagRaw(block,name) {
   const safe=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const m=block.match(new RegExp(`<${safe}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${safe}\\s*>`,'i'));
-  return m?decode(m[1]):'';
+  return m?m[1]:'';
 }
-function resolveArticleImage(page, finalUrl) {
+function getTag(block,name) { return decode(getTagRaw(block,name)); }
+function cleanSummary(value,title='') {
+  let s=decode(value).replace(/\s+/g,' ').trim();
+  s=s.replace(/^(?:read more|continue reading|click here)\s*/i,'').trim();
+  if(!s) return '';
+  if(title && s.toLowerCase()===title.toLowerCase()) return '';
+  if(title && s.toLowerCase().startsWith(title.toLowerCase()) && s.length<title.length+28) return '';
+  if(s.length>520) s=s.slice(0,517).trimEnd()+'…';
+  return s;
+}
+function extractRssSummary(block,title) {
+  const names=['description','content:encoded','media:description','dc:description','summary'];
+  for(const name of names){
+    const raw=getTagRaw(block,name);
+    const summary=cleanSummary(raw,title);
+    if(summary && summary.length>35) return summary;
+  }
+  return '';
+}
+function metadataFromPage(page, finalUrl, title) {
+  let image='';
+  let description='';
   const metaRe=/<meta\b[^>]*>/gi;
   let m;
   while((m=metaRe.exec(page))){
     const a=attrs(m[0]);
     const key=(a.property||a.name||a.itemprop||'').toLowerCase();
-    if(['og:image','og:image:url','og:image:secure_url','twitter:image','twitter:image:src'].includes(key)){
-      const url=validUrl(a.content||a.value,finalUrl);
-      if(url&&!genericOrGoogleImage(url)) return url;
+    const val=a.content||a.value||'';
+    if(!image && ['og:image','og:image:url','og:image:secure_url','twitter:image','twitter:image:src'].includes(key)){
+      const u=validUrl(val,finalUrl);
+      if(u&&!genericOrGoogleImage(u)) image=u;
+    }
+    if(!description && ['og:description','twitter:description','description','dc.description'].includes(key)){
+      description=cleanSummary(val,title);
     }
   }
+
+  // JSON-LD description/image is often the most reliable publisher-provided metadata.
   const ldRe=/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   while((m=ldRe.exec(page))){
     try{
       const data=JSON.parse(m[1]), nodes=Array.isArray(data)?data:[data];
       for(const node of nodes){
-        const image=node?.image;
-        const candidates=Array.isArray(image)?image:[image];
-        for(const candidate of candidates){
-          const raw=typeof candidate==='string'?candidate:(candidate?.url||candidate?.contentUrl);
-          const url=validUrl(raw,finalUrl);
-          if(url&&!genericOrGoogleImage(url)) return url;
+        if(!description && node?.description) description=cleanSummary(node.description,title);
+        if(!image && node?.image){
+          const list=Array.isArray(node.image)?node.image:[node.image];
+          for(const item of list){
+            const raw=typeof item==='string'?item:(item?.url||item?.contentUrl);
+            const u=validUrl(raw,finalUrl);
+            if(u&&!genericOrGoogleImage(u)){image=u;break;}
+          }
         }
       }
     }catch(_){}
   }
-  return '';
+
+  // As a last publisher-page option, use a concise article paragraph, not the whole article.
+  if(!description){
+    const articleMatch=page.match(/<(?:article|main)\b[^>]*>([\s\S]*?)<\/(?:article|main)>/i);
+    if(articleMatch){
+      const paragraphs=[...articleMatch[1].matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+        .map(x=>cleanSummary(x[1],title))
+        .filter(x=>x.length>70);
+      if(paragraphs.length) description=paragraphs[0];
+    }
+  }
+  return {image,description};
 }
-async function publisherImage(articleUrl) {
-  if(!articleUrl) return '';
-  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),3800);
+async function publisherMetadata(articleUrl,title) {
+  if(!articleUrl) return {image:'',description:''};
+  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),4500);
   try{
     const r=await fetch(articleUrl,{
       redirect:'follow',signal:controller.signal,
@@ -127,32 +159,31 @@ async function publisherImage(articleUrl) {
         'Accept':'text/html,application/xhtml+xml'
       }
     });
-    if(!r.ok) return '';
+    if(!r.ok) return {image:'',description:''};
     const finalUrl=r.url||articleUrl;
     const host=new URL(finalUrl).hostname.toLowerCase();
-    // If Google did not redirect to the actual publisher, do not use its generic page art.
-    if(host==='news.google.com'||host.endsWith('.google.com')) return '';
-    const page=(await r.text()).slice(0,900000);
-    return resolveArticleImage(page,finalUrl);
-  }catch(_){return '';}
+    if(host==='news.google.com'||host.endsWith('.google.com')) return {image:'',description:''};
+    const page=(await r.text()).slice(0,1000000);
+    return metadataFromPage(page,finalUrl,title);
+  }catch(_){return {image:'',description:''};}
   finally{clearTimeout(timer);}
 }
 
 exports.handler=async(event)=>{
   const category=(event.queryStringParameters||{}).category||'For You';
-  const feed=feedFor(category);
   try{
-    const response=await fetch(feed,{
+    const response=await fetch(feedFor(category),{
       headers:{'User-Agent':'Mozilla/5.0 (compatible; KokarekoNews/1.0)','Accept':'application/rss+xml, application/xml, text/xml'}
     });
     if(!response.ok) throw new Error(`News feed returned ${response.status}`);
     const xml=await response.text();
     const items=[...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map(match=>{
       const block=match[1], rawTitle=getTag(block,'title');
-      const link=getTag(block,'link'), title=rawTitle.includes(' - ')?rawTitle.slice(0,rawTitle.lastIndexOf(' - ')):rawTitle;
+      const link=getTag(block,'link');
+      const title=rawTitle.includes(' - ')?rawTitle.slice(0,rawTitle.lastIndexOf(' - ')):rawTitle;
       const source=getTag(block,'source')||(rawTitle.includes(' - ')?rawTitle.split(' - ').pop():'News source');
       return {
-        title,description:getTag(block,'description'),link,
+        title,description:extractRssSummary(block,title),link,
         pubDate:getTag(block,'pubDate'),source,category,
         image:extractRssImage(block)
       };
@@ -165,14 +196,17 @@ exports.handler=async(event)=>{
       seen.add(key); return true;
     }).slice(0,35);
 
-    // Resolve publisher Open Graph / structured-data images for stories lacking a usable RSS image.
-    // Keep the concurrency and time limit modest for Netlify Functions.
-    const candidates=stories.slice(0,10).filter(s=>!s.image);
+    // Enrich short/missing descriptions and missing photographs from the publisher's own page.
     let cursor=0;
-    const workers=Array.from({length:8},async()=>{
-      while(cursor<candidates.length){
-        const story=candidates[cursor++];
-        story.image=await publisherImage(story.link);
+    const workers=Array.from({length:6},async()=>{
+      while(cursor<stories.length){
+        const story=stories[cursor++];
+        const needsDescription=!story.description||story.description.length<100;
+        const needsImage=!story.image;
+        if(!needsDescription&&!needsImage) continue;
+        const meta=await publisherMetadata(story.link,story.title);
+        if(needsDescription&&meta.description) story.description=meta.description;
+        if(needsImage&&meta.image) story.image=meta.image;
       }
     });
     await Promise.all(workers);
