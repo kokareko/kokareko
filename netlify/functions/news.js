@@ -20,10 +20,68 @@ const SEARCHES = {
   'Health & Fitness': 'health fitness India wellness medical'
 };
 
-function feedFor(category) {
-  if (category === 'For You') return `${BASE}${REGION}`;
-  const q = `${SEARCHES[category] || category} when:7d`;
-  return `${BASE}/search?q=${encodeURIComponent(q)}${REGION}`;
+function feedFor(category, queryOverride) {
+  const url = new URL(category === 'For You' ? BASE : `${BASE}/search`);
+  url.searchParams.set('hl', 'en-IN');
+  url.searchParams.set('gl', 'IN');
+  url.searchParams.set('ceid', 'IN:en');
+  if (category !== 'For You') {
+    // Do not append a second '?' after q=. That accidentally puts the locale
+    // parameters inside the search query and can return empty category feeds.
+    url.searchParams.set('q', queryOverride || SEARCHES[category] || category);
+  }
+  return url.toString();
+}
+
+function feedCandidates(category) {
+  if (category === 'For You') return [feedFor(category)];
+  const base = SEARCHES[category] || category;
+  const candidates = [
+    feedFor(category, `${base} when:7d`),
+    feedFor(category, base),
+    feedFor(category, category),
+  ];
+  // A few categories benefit from broader terms if the first query is sparse.
+  const broad = {
+    'Business': 'business India',
+    'Politics': 'politics India',
+    'Sports': 'sports India',
+    'Technology': 'technology India',
+    'Startups': 'startups India',
+    'Entertainment': 'entertainment India',
+    'International': 'world news',
+    'Automobile': 'automobiles India',
+    'Science': 'science news',
+    'Travel': 'travel India',
+    'Fashion': 'fashion news',
+    'Education': 'education India',
+    'Health & Fitness': 'health news India',
+    'Miscellaneous': 'India news'
+  };
+  if (broad[category]) candidates.push(feedFor(category, broad[category]));
+  return [...new Set(candidates)];
+}
+
+async function fetchFeedXml(category) {
+  let lastError = null;
+  for (const url of feedCandidates(category)) {
+    try {
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; KokarekoNews/1.0)',
+          'Accept': 'application/rss+xml, application/xml, text/xml'
+        }
+      });
+      if (!response.ok) throw new Error(`News feed returned ${response.status}`);
+      const xml = await response.text();
+      const count = (xml.match(/<item\b/gi) || []).length;
+      if (count > 0) return xml;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError) throw lastError;
+  return '';
 }
 
 function decode(s='') {
@@ -172,11 +230,7 @@ async function publisherMetadata(articleUrl,title) {
 exports.handler=async(event)=>{
   const category=(event.queryStringParameters||{}).category||'For You';
   try{
-    const response=await fetch(feedFor(category),{
-      headers:{'User-Agent':'Mozilla/5.0 (compatible; KokarekoNews/1.0)','Accept':'application/rss+xml, application/xml, text/xml'}
-    });
-    if(!response.ok) throw new Error(`News feed returned ${response.status}`);
-    const xml=await response.text();
+    const xml=await fetchFeedXml(category);
     const items=[...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map(match=>{
       const block=match[1], rawTitle=getTag(block,'title');
       const link=getTag(block,'link');
