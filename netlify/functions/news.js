@@ -139,12 +139,6 @@ function getTagRaw(block,name) {
   return m?m[1]:'';
 }
 function getTag(block,name) { return decode(getTagRaw(block,name)); }
-function headlineBrief(title='', category='') {
-  const clean = String(title || '').replace(/\\s+/g, ' ').trim().replace(/[.!?]+$/,'');
-  if (!clean) return '';
-  const label = category && category !== 'For You' ? category : 'news';
-  return `${clean}. This ${label.toLowerCase()} story is being followed in the latest news coverage. The headline is based on the publisher's report; open the original source for confirmed details, context and any updates.`;
-}
 function cleanSummary(value,title='') {
   let s=decode(value).replace(/\s+/g,' ').trim();
   s=s.replace(/^(?:read more|continue reading|click here)\s*/i,'').trim();
