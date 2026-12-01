@@ -233,6 +233,53 @@ async function publisherMetadata(articleUrl,title) {
   finally{clearTimeout(timer);}
 }
 
+async function geminiUrlSummary(story, apiKey) {
+  if (!apiKey || !story?.link) return '';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6500);
+  try {
+    const prompt = [
+      'Read the public news article at the URL below using URL Context.',
+      'Write a neutral, factual summary of 45–60 words for a short-form news app.',
+      'Use only facts actually present in the article. Include the main event and its most important context.',
+      'Do not repeat the headline. Do not add outside knowledge, predictions, opinions, or unsupported details.',
+      'If the article cannot be retrieved or does not contain enough information, reply exactly ARTICLE_UNAVAILABLE.',
+      'Headline: ' + (story.title || ''),
+      'Publisher: ' + (story.source || ''),
+      'Article URL: ' + story.link
+    ].join('\n');
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        tools: [{ url_context: {} }],
+        generationConfig: { temperature: 0.15, maxOutputTokens: 150 }
+      })
+    });
+    if (!response.ok) return '';
+    const data = await response.json();
+    const candidate = data?.candidates?.[0];
+    const statuses = candidate?.urlContextMetadata?.urlMetadata || [];
+    const retrieved = statuses.some(item => String(item.urlRetrievalStatus || '').includes('SUCCESS'));
+    if (!retrieved) return '';
+    const text = (candidate?.content?.parts || []).map(part => part.text || '').join(' ').trim();
+    if (!text || /ARTICLE_UNAVAILABLE/i.test(text)) return '';
+    const summary = cleanSummary(text, story.title || '');
+    const words = summary.split(/\s+/).filter(Boolean);
+    if (words.length < 25 || words.length > 80) return '';
+    return summary;
+  } catch (_) {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 exports.handler=async(event)=>{
   const category=(event.queryStringParameters||{}).category||'For You';
   try{
@@ -256,11 +303,12 @@ exports.handler=async(event)=>{
       seen.add(key); return true;
     }).slice(0,35);
 
-    // Enrich short/missing descriptions and missing photographs from the publisher's own page.
+    // Retrieve publisher metadata for the first stories; RSS excerpts remain the fallback.
     let cursor=0;
+    const metadataTargets=stories.slice(0,12);
     const workers=Array.from({length:6},async()=>{
-      while(cursor<stories.length){
-        const story=stories[cursor++];
+      while(cursor<metadataTargets.length){
+        const story=metadataTargets[cursor++];
         const needsDescription=!story.description||story.description.length<100;
         const needsImage=!story.image;
         if(!needsDescription&&!needsImage) continue;
@@ -271,15 +319,33 @@ exports.handler=async(event)=>{
     });
     await Promise.all(workers);
 
-    // Do not leave the frontend to show a generic 'open the original report' message.
-    // Where no publisher excerpt is available, provide a clearly qualified brief
-    // based only on the headline and category; it does not invent event details.
-    for (const story of stories) {
-      if (!story.description || story.description.length < 45) {
-        story.description = headlineBrief(story.title, category);
-        story.descriptionType = 'headline-brief';
-      } else {
-        story.descriptionType = 'publisher-excerpt';
+    // Optional article-grounded summaries. The API key is stored only in Netlify
+    // Environment Variables as GEMINI_API_KEY; never commit it to this repository.
+    const geminiKey=process.env.GEMINI_API_KEY;
+    if(geminiKey){
+      const summaryTargets=stories.slice(0,8);
+      let summaryCursor=0;
+      const summaryWorkers=Array.from({length:4},async()=>{
+        while(summaryCursor<summaryTargets.length){
+          const story=summaryTargets[summaryCursor++];
+          const summary=await geminiUrlSummary(story,geminiKey);
+          if(summary){
+            story.description=summary;
+            story.descriptionType='ai-summary';
+          }
+        }
+      });
+      await Promise.all(summaryWorkers);
+    }
+
+    // Never fabricate article facts. Distinguish real publisher excerpts from
+    // headline-only stories whose publishers do not expose accessible article text.
+    for(const story of stories){
+      if(story.description && story.description.length>=45){
+        if(!story.descriptionType) story.descriptionType='publisher-excerpt';
+      }else{
+        story.description="The publisher has not provided an accessible article summary for this story. Open the original report for the full details and context.";
+        story.descriptionType='unavailable';
       }
     }
 
