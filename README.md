@@ -30,3 +30,15 @@ A plain static file server will display the app shell, but `/.netlify/functions/
 ## Important before public launch
 
 Review publisher feed terms and attribution requirements, add privacy/terms pages, test all feed categories, and complete security/accessibility checks. Store submission requires developer accounts and their registration fees.
+
+
+## Optional AI article summaries
+
+Kokareko can generate short article-grounded summaries for the first stories in each category when a Gemini API key is configured:
+
+1. Create an API key in Google AI Studio: https://aistudio.google.com/app/apikey
+2. In Netlify, open the Kokareko project → Environment variables.
+3. Add `GEMINI_API_KEY` with the key as its value.
+4. Trigger a new deploy so the function receives the variable.
+
+The key must remain in Netlify environment variables; never commit it to GitHub or place it in frontend code. This integration uses Gemini URL Context to read public publisher pages and only writes a summary when the URL retrieval metadata indicates success. Paywalled, blocked, or unavailable articles will continue to use publisher RSS excerpts where available, or display a notice that no reliable summary is available. The free Gemini tier has usage limits and its pricing page states that free-tier submitted content may be used to improve Google products; review Google's current terms before using it for a public commercial service.
