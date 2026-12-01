@@ -38,6 +38,18 @@ function validImage(value='') {
   return /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : '';
 }
 
+
+function isGenericImage(value='') {
+  try {
+    const u=new URL(value);
+    const host=u.hostname.toLowerCase();
+    const path=(u.pathname+' '+u.search).toLowerCase();
+    if (/(^|\.)((googleusercontent|gstatic)\.com|google\.(com|co\.in)|googleapis\.com)$/.test(host)) return true;
+    if (/(logo|favicon|placeholder|no[-_]?image|default[-_]?image|generic[-_]?image|news[-_]?placeholder|fallback)/i.test(path)) return true;
+    return false;
+  } catch (_) { return true; }
+}
+
 function imageUrl(block='') {
   // RSS image tags can put their URL in different attribute orders.
   const tagRe=/<(?:media:content|media:thumbnail|enclosure)\b[^>]*>/gi;
@@ -45,14 +57,14 @@ function imageUrl(block='') {
   while((m=tagRe.exec(block))) {
     const a=attributes(m[0]);
     const candidate=validImage(a.url || a.href);
-    if(candidate) return candidate;
+    if(candidate && !isGenericImage(candidate)) return candidate;
   }
   // Some Google News RSS items embed an image in description/content HTML.
   const imgRe=/<img\b[^>]*>/gi;
   while((m=imgRe.exec(block))) {
     const a=attributes(m[0]);
     const candidate=validImage(a.src || a['data-src'] || a['data-original'] || a['data-lazy-src']);
-    if(candidate) return candidate;
+    if(candidate && !isGenericImage(candidate)) return candidate;
   }
   return '';
 }
@@ -72,7 +84,7 @@ function metaImage(page='') {
     const key=(a.property || a.name || a.itemprop || '').toLowerCase();
     if(['og:image','og:image:url','og:image:secure_url','twitter:image','twitter:image:src'].includes(key)) {
       const candidate=validImage(a.content || a.value);
-      if(candidate) return candidate;
+      if(candidate && !isGenericImage(candidate)) return candidate;
     }
   }
   // A few publishers expose the image in JSON-LD instead of Open Graph metadata.
@@ -84,7 +96,7 @@ function metaImage(page='') {
       for(const node of nodes) {
         const img=node?.image;
         const candidate=validImage(typeof img==='string'?img:(Array.isArray(img)?img[0]:img?.url));
-        if(candidate) return candidate;
+        if(candidate && !isGenericImage(candidate)) return candidate;
       }
     } catch (_) {}
   }
@@ -130,10 +142,10 @@ exports.handler=async(event)=>{
       const description=tag(block,'description');
       const link=tag(block,'link');
       const pubDate=tag(block,'pubDate');
-      const image=imageUrl(block);
+      const rssImage=imageUrl(block);
       const source=tag(block,'source')||(rawTitle.includes(' - ')?rawTitle.split(' - ').pop():'News source');
       const title=rawTitle.includes(' - ')?rawTitle.slice(0,rawTitle.lastIndexOf(' - ')):rawTitle;
-      return {title,description,link,pubDate,source,category,image};
+      return {title,description,link,pubDate,source,category,image:'',rssImage};
     }).filter(item=>item.title&&item.link);
 
     const seen=new Set();
@@ -147,12 +159,15 @@ exports.handler=async(event)=>{
     // Resolve publisher Open Graph images for the first 15 stories.
     // Stories without a usable publisher image deliberately keep image="" so
     // the client renders the Kokareko sunrise-arc fallback.
-    const needsImage=unique.slice(0,15).filter(story=>!story.image);
+    const needsImage=unique.slice(0,20);
     let cursor=0;
     const workers=Array.from({length:4},async()=>{
       while(cursor<needsImage.length) {
         const story=needsImage[cursor++];
         story.image=await publisherImage(story.link);
+        // Use an RSS image only when it is not a known generic Google/placeholder graphic.
+        if(!story.image && story.rssImage && !isGenericImage(story.rssImage)) story.image=story.rssImage;
+        delete story.rssImage;
       }
     });
     await Promise.all(workers);
