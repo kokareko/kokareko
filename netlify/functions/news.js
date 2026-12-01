@@ -139,6 +139,12 @@ function getTagRaw(block,name) {
   return m?m[1]:'';
 }
 function getTag(block,name) { return decode(getTagRaw(block,name)); }
+function headlineBrief(title='', category='') {
+  const clean = String(title || '').replace(/\\s+/g, ' ').trim().replace(/[.!?]+$/,'');
+  if (!clean) return '';
+  const label = category && category !== 'For You' ? category : 'news';
+  return `${clean}. This ${label.toLowerCase()} story is being followed in the latest news coverage. The headline is based on the publisher's report; open the original source for confirmed details, context and any updates.`;
+}
 function cleanSummary(value,title='') {
   let s=decode(value).replace(/\s+/g,' ').trim();
   s=s.replace(/^(?:read more|continue reading|click here)\s*/i,'').trim();
@@ -264,6 +270,18 @@ exports.handler=async(event)=>{
       }
     });
     await Promise.all(workers);
+
+    // Do not leave the frontend to show a generic 'open the original report' message.
+    // Where no publisher excerpt is available, provide a clearly qualified brief
+    // based only on the headline and category; it does not invent event details.
+    for (const story of stories) {
+      if (!story.description || story.description.length < 45) {
+        story.description = headlineBrief(story.title, category);
+        story.descriptionType = 'headline-brief';
+      } else {
+        story.descriptionType = 'publisher-excerpt';
+      }
+    }
 
     return {
       statusCode:200,
