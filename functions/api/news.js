@@ -62,26 +62,85 @@ function feedCandidates(category) {
   return [...new Set(candidates)];
 }
 
-async function fetchFeedXml(category) {
-  let lastError = null;
-  for (const url of feedCandidates(category)) {
-    try {
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; KokarekoNews/1.0)',
-          'Accept': 'application/rss+xml, application/xml, text/xml'
-        }
-      });
-      if (!response.ok) throw new Error(`News feed returned ${response.status}`);
-      const xml = await response.text();
-      const count = (xml.match(/<item\b/gi) || []).length;
-      if (count > 0) return xml;
-    } catch (error) {
-      lastError = error;
+const GDELT_ENDPOINT = 'https://api.gdeltproject.org/api/v2/doc/doc';
+
+const CATEGORY_QUERIES = {
+  'For You': '(India OR Indian) sourcelang:English',
+  'India': 'India sourcecountry:IN sourcelang:English',
+  'Business': '(business OR economy OR markets OR corporate) India sourcelang:English',
+  'Politics': '(politics OR parliament OR election OR government) India sourcelang:English',
+  'Sports': '(cricket OR sports OR football OR tennis) India sourcelang:English',
+  'Technology': '(technology OR "artificial intelligence" OR AI OR cybersecurity) India sourcelang:English',
+  'Startups': '(startup OR startups OR entrepreneur OR funding) India sourcelang:English',
+  'Entertainment': '(entertainment OR cinema OR film OR music) India sourcelang:English',
+  'International': '(world OR international OR diplomacy OR conflict) sourcelang:English',
+  'Automobile': '(automobile OR automotive OR cars OR "electric vehicle") India sourcelang:English',
+  'Science': '(science OR research OR space OR climate) India sourcelang:English',
+  'Travel': '(travel OR tourism OR airline OR destination) India sourcelang:English',
+  'Miscellaneous': 'India sourcelang:English',
+  'Fashion': '(fashion OR apparel OR luxury OR design) India sourcelang:English',
+  'Education': '(education OR university OR school OR examination) India sourcelang:English',
+  'Health & Fitness': '(health OR fitness OR wellness OR medical OR hospital) India sourcelang:English'
+};
+
+function gdeltSeenDate(value) {
+  const m = String(value || '').match(/^(\d{4})(\d{2})(\d{2})T?(\d{2})(\d{2})(\d{2})Z?$/);
+  if (!m) return value || '';
+  return new Date(Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5], +m[6])).toISOString();
+}
+
+async function fetchGdeltStories(category) {
+  const query = CATEGORY_QUERIES[category] || CATEGORY_QUERIES['For You'];
+  const url = new URL(GDELT_ENDPOINT);
+  url.searchParams.set('query', query);
+  url.searchParams.set('mode', 'ArtList');
+  url.searchParams.set('format', 'json');
+  url.searchParams.set('maxrecords', '35');
+  url.searchParams.set('timespan', '7d');
+  url.searchParams.set('sort', 'DateDesc');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(url.toString(), {
+      signal: controller.signal,
+      headers: {
+        'Accept': 'application/json',
+        'User-Agent': 'KokarekoNews/1.0 (+https://kokareko.com)'
+      }
+    });
+    const body = await response.text();
+    if (!response.ok) {
+      throw new Error('GDELT news index returned HTTP ' + response.status);
     }
+    let data;
+    try {
+      data = JSON.parse(body);
+    } catch (_) {
+      throw new Error('GDELT returned a non-JSON response. Please retry shortly.');
+    }
+    if (data && data.error) throw new Error(String(data.error).slice(0, 180));
+
+    const articles = Array.isArray(data && data.articles) ? data.articles : [];
+    return articles.map(article => {
+      const link = validUrl(article.url);
+      const title = decode(article.title || '');
+      const image = validUrl(article.socialimage || '');
+      let source = article.domain || 'Original publisher';
+      if (link && !article.domain) source = new URL(link).hostname.replace(/^www\./, '');
+      return {
+        title: title,
+        description: '',
+        link: link,
+        pubDate: gdeltSeenDate(article.seendate),
+        source: source,
+        category: category,
+        image: image && !genericOrGoogleImage(image) ? image : ''
+      };
+    }).filter(story => story.title && story.link);
+  } finally {
+    clearTimeout(timer);
   }
-  if (lastError) throw lastError;
-  return '';
 }
 
 function decode(s='') {
@@ -277,18 +336,7 @@ async function geminiUrlSummary(story, apiKey) {
 async function runNews(event, geminiKey){
   const category=(event.queryStringParameters||{}).category||'For You';
   try{
-    const xml=await fetchFeedXml(category);
-    const items=[...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map(match=>{
-      const block=match[1], rawTitle=getTag(block,'title');
-      const link=getTag(block,'link');
-      const title=rawTitle.includes(' - ')?rawTitle.slice(0,rawTitle.lastIndexOf(' - ')):rawTitle;
-      const source=getTag(block,'source')||(rawTitle.includes(' - ')?rawTitle.split(' - ').pop():'News source');
-      return {
-        title,description:extractRssSummary(block,title),link,
-        pubDate:getTag(block,'pubDate'),source,category,
-        image:extractRssImage(block)
-      };
-    }).filter(s=>s.title&&s.link);
+    const items = await fetchGdeltStories(category);
 
     const seen=new Set();
     const stories=items.filter(s=>{
@@ -346,7 +394,7 @@ async function runNews(event, geminiKey){
       statusCode:200,
       headers:{
         'content-type':'application/json; charset=utf-8',
-        'cache-control':'public, max-age=120',
+        'cache-control':'public, max-age=120, s-maxage=240, stale-while-revalidate=300',
         'access-control-allow-origin':'*'
       },
       body:JSON.stringify({category,updatedAt:new Date().toISOString(),stories})
