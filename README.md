@@ -42,3 +42,17 @@ Kokareko can generate short article-grounded summaries for the first stories in 
 4. Trigger a new deploy so the function receives the variable.
 
 The key must remain in Netlify environment variables; never commit it to GitHub or place it in frontend code. This integration uses Gemini URL Context to read public publisher pages and only writes a summary when the URL retrieval metadata indicates success. Paywalled, blocked, or unavailable articles will continue to use publisher RSS excerpts where available, or display a notice that no reliable summary is available. The free Gemini tier has usage limits and its pricing page states that free-tier submitted content may be used to improve Google products; review Google's current terms before using it for a public commercial service.
+
+
+## Deploy on Cloudflare Pages (recommended migration path)
+
+The repository now includes a Cloudflare Pages Function at `functions/api/news.js`, served at `/api/news`. The frontend calls this route first and retains the Netlify Function route as a temporary fallback.
+
+1. In Cloudflare, open **Workers & Pages** and choose **Create application** → **Pages** → **Connect to Git**.
+2. Connect GitHub and select `kokareko/kokareko`.
+3. Use production branch `main`, root directory blank, build command `exit 0`, and build output directory `.`.
+4. Deploy the project. Pages Functions are discovered from the top-level `functions/` folder; do not upload only the static files or use dashboard Direct Upload.
+5. In the Pages project, open **Settings → Variables and Secrets** and add an encrypted secret named `GEMINI_API_KEY` for Production (and Preview if you want preview deployments to use summaries).
+6. Trigger a new deployment after adding the secret.
+
+Keep the existing Netlify project and custom domain unchanged until the Pages deployment, category feeds, images, and summaries have been tested. Do not add the Gemini key to GitHub. The current frontend requests `/api/news` first and uses `/.netlify/functions/news` only as a temporary fallback.
