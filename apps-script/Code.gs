@@ -54,18 +54,16 @@ function refreshNews() {
   }
 
   try {
-    const url = new URL(KOKAREKO_CONFIG.endpoint);
-    url.searchParams.set(
-      'query',
-      '(India OR Indian OR business OR economy OR politics OR election OR sports OR cricket OR technology OR startup OR entertainment OR automobile OR science OR travel OR fashion OR education OR health OR world) sourcelang:English'
-    );
-    url.searchParams.set('mode', 'ArtList');
-    url.searchParams.set('format', 'json');
-    url.searchParams.set('maxrecords', String(KOKAREKO_CONFIG.maxRecords));
-    url.searchParams.set('timespan', KOKAREKO_CONFIG.timeSpan);
-    url.searchParams.set('sort', 'DateDesc');
+    const query = '(India OR Indian OR business OR economy OR politics OR election OR sports OR cricket OR technology OR startup OR entertainment OR automobile OR science OR travel OR fashion OR education OR health OR world) sourcelang:English';
+    const requestUrl = KOKAREKO_CONFIG.endpoint +
+      '?query=' + encodeURIComponent(query) +
+      '&mode=ArtList' +
+      '&format=json' +
+      '&maxrecords=' + encodeURIComponent(String(KOKAREKO_CONFIG.maxRecords)) +
+      '&timespan=' + encodeURIComponent(KOKAREKO_CONFIG.timeSpan) +
+      '&sort=DateDesc';
 
-    let response = UrlFetchApp.fetch(url.toString(), {
+    let response = UrlFetchApp.fetch(requestUrl, {
       muteHttpExceptions: true,
       followRedirects: true,
       headers: { Accept: 'application/json' }
@@ -75,7 +73,7 @@ function refreshNews() {
     // Scheduled refreshes run every 15 minutes; this is one safety retry only.
     if (response.getResponseCode() === 429) {
       Utilities.sleep(6000);
-      response = UrlFetchApp.fetch(url.toString(), {
+      response = UrlFetchApp.fetch(requestUrl, {
         muteHttpExceptions: true,
         followRedirects: true,
         headers: { Accept: 'application/json' }
@@ -297,13 +295,9 @@ function decodeEntities_(value) {
 }
 
 function safeArticleUrl_(value) {
-  try {
-    const url = new URL(String(value || '').trim());
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
-    return url.toString();
-  } catch (error) {
-    return '';
-  }
+  const url = String(value || '').trim();
+  if (!/^https?:\/\/[^\s<>"']+$/i.test(url)) return '';
+  return url;
 }
 
 function isHttpUrl_(value) {
@@ -311,5 +305,6 @@ function isHttpUrl_(value) {
 }
 
 function hostname_(url) {
-  try { return new URL(url).hostname; } catch (error) { return 'Original publisher'; }
+  const match = String(url || '').match(/^https?:\/\/([^\/?#]+)/i);
+  return match ? match[1].toLowerCase() : 'Original publisher';
 }
