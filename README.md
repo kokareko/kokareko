@@ -56,3 +56,12 @@ The repository now includes a Cloudflare Pages Function at `functions/api/news.j
 6. Trigger a new deployment after adding the secret.
 
 Keep the existing Netlify project and custom domain unchanged until the Pages deployment, category feeds, images, and summaries have been tested. Do not add the Gemini key to GitHub. The current frontend requests `/api/news` first and uses `/.netlify/functions/news` only as a temporary fallback.
+
+
+## News discovery provider
+
+Kokareko's Cloudflare Pages API uses the GDELT DOC 2.0 API for article discovery instead of Google News RSS. Google News RSS returned HTTP 503 from the Cloudflare function runtime in this deployment, so the application now requests publisher article metadata through GDELT's public DOC API.
+
+GDELT's published terms permit academic, commercial, and government use without fee, provided use/redistribution includes citation and a link to the GDELT Project: https://www.gdeltproject.org/. Original publisher articles, headlines, excerpts, and photographs remain subject to each publisher's own copyright and reuse terms. Linking to a publisher does not itself grant image or article redistribution rights. Use only source material whose display/reuse is permitted, and obtain licences where required.
+
+The feed uses the latest 7-day window and category-focused English-language queries. Article \`seendate\` is the time GDELT observed the article, not necessarily the publisher's original publication time. The app's relative timestamp should therefore be understood as an observed/updated time until a source publication timestamp is available.
