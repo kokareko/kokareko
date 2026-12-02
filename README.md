@@ -65,3 +65,28 @@ Kokareko's Cloudflare Pages API uses the GDELT DOC 2.0 API for article discovery
 GDELT's published terms permit academic, commercial, and government use without fee, provided use/redistribution includes citation and a link to the GDELT Project: https://www.gdeltproject.org/. Original publisher articles, headlines, excerpts, and photographs remain subject to each publisher's own copyright and reuse terms. Linking to a publisher does not itself grant image or article redistribution rights. Use only source material whose display/reuse is permitted, and obtain licences where required.
 
 The feed uses the latest 7-day window and category-focused English-language queries. Article \`seendate\` is the time GDELT observed the article, not necessarily the publisher's original publication time. The app's relative timestamp should therefore be understood as an observed/updated time until a source publication timestamp is available.
+
+
+## Zero-cost headline snapshot service (Google Apps Script)
+
+The Pages Function now reads a prebuilt news snapshot from a Google Apps Script web app via the Cloudflare Pages environment variable \`NEWS_DATA_URL\`. The Apps Script updater makes one GDELT DOC API request every 15 minutes, stores the result in Script Properties, and serves category-filtered headlines to Cloudflare. Site visitors do not call GDELT directly.
+
+### Set up the updater
+
+1. Open https://script.google.com/ and create a new standalone Apps Script project.
+2. In the GitHub repository, open \`apps-script/Code.gs\`, copy the entire file, and paste it into the Apps Script editor, replacing the starter code.
+3. Save the project.
+4. Select \`refreshNews\` in the function dropdown and click **Run** once. Approve the Google permissions. Check **Execution log**; it should report how many headlines were saved.
+5. Select \`installRefreshTrigger\` and click **Run** once. This installs a 15-minute time-driven refresh trigger.
+6. Select **Deploy → New deployment → Web app**.
+7. Set **Execute as** to **Me** and **Who has access** to **Anyone**, then deploy and copy the Web app URL ending in \`/exec\`.
+
+### Connect the script to Cloudflare
+
+1. Open Cloudflare Dashboard → Workers & Pages → \`kokareko\`.
+2. Open **Settings → Variables and Secrets**.
+3. Add a plain-text variable named \`NEWS_DATA_URL\` and paste the Apps Script Web app \`/exec\` URL as its value.
+4. Save, then trigger a new Pages deployment so the Function receives the setting.
+5. Test \`https://kokareko.pages.dev/api/news?category=India\`.
+
+The first MVP intentionally returns headlines, source names and original publisher links only. It does not republish RSS excerpts or article bodies; images remain disabled and the approved sunrise-arc fallback is retained. GDELT is credited as the article-discovery source. GDELT DOC requests are scheduled once per 15-minute interval rather than once per website visitor. Google Apps Script free-account quotas are documented at https://developers.google.com/apps-script/guides/services/quotas and can change at Google's discretion.
