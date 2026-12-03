@@ -1,1 +1,18 @@
-{"name":"Kokareko — Wake up to the news","short_name":"Kokareko","description":"Short news briefings with original publisher links.","start_url":"./","scope":"./","display":"standalone","background_color":"#ffffff","theme_color":"#f0443e","icons":[{"src":"logo.png","sizes":"512x512","type":"image/png","purpose":"any"}]}
+{
+  "name": "Kokareko — See the whole story",
+  "short_name": "Kokareko",
+  "description": "Independent news discovery, context and perspectives.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#e9433d",
+  "icons": [
+    {
+      "src": "logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
